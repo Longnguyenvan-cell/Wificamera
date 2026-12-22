@@ -1,0 +1,12 @@
+{
+  "name": "wificam-relay",
+  "version": "1.0.0",
+  "description": "Lightweight zero-dependency WebSocket relay for WiFi Camera 3-app suite",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}
