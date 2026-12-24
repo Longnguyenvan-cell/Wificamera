@@ -137,6 +137,10 @@ server.on('upgrade', (req, socket) => {
   }
 
   let rxBuf = Buffer.alloc(0);
+  let lastSeenMs = Date.now();
+  let fragOpcode = -1;
+  let fragChunks = [];
+  let fragLen = 0;
 
   function handleWsMessage(opcode, payload) {
     if (opcode === 0x8) {
@@ -191,10 +195,12 @@ server.on('upgrade', (req, socket) => {
   }
 
   socket.on('data', (chunk) => {
+    lastSeenMs = Date.now();
     rxBuf = Buffer.concat([rxBuf, chunk]);
     while (rxBuf.length >= 2) {
       const b0 = rxBuf[0];
       const b1 = rxBuf[1];
+      const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0F;
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7F;
@@ -231,14 +237,53 @@ server.on('upgrade', (req, socket) => {
       }
 
       rxBuf = rxBuf.subarray(offset + maskLen + payloadLen);
-      handleWsMessage(opcode, payload);
+
+      // Control frames (Close/Ping/Pong) may be interleaved inside fragmented messages
+      if (opcode >= 0x8) {
+        handleWsMessage(opcode, payload);
+      } else if (opcode === 0x0) {
+        // Continuation frame: append until FIN=1
+        if (fragOpcode !== -1) {
+          fragLen += payload.length;
+          if (fragLen > 4 * 1024 * 1024) {
+            socket.destroy();
+            return;
+          }
+          fragChunks.push(payload);
+          if (fin) {
+            const fullPayload = fragChunks.length === 1 ? fragChunks[0] : Buffer.concat(fragChunks);
+            const fullOp = fragOpcode;
+            fragOpcode = -1;
+            fragChunks = [];
+            fragLen = 0;
+            handleWsMessage(fullOp, fullPayload);
+          }
+        }
+      } else if (!fin) {
+        // Start of a fragmented data message
+        fragOpcode = opcode;
+        fragChunks = [payload];
+        fragLen = payload.length;
+      } else {
+        // Complete single-frame data message
+        handleWsMessage(opcode, payload);
+      }
     }
   });
 
   const pingTimer = setInterval(() => {
-    if (socket.destroyed || !socket.writable) return;
-    try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch (_) {}
-  }, 20000);
+    if (socket.destroyed || !socket.writable) {
+      try { socket.destroy(); } catch (_) {}
+      return;
+    }
+    if (Date.now() - lastSeenMs > 25000) {
+      try { socket.destroy(); } catch (_) {}
+      return;
+    }
+    try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch (_) {
+      try { socket.destroy(); } catch (_) {}
+    }
+  }, 10000);
 
   function onClosed() {
     clearInterval(pingTimer);
