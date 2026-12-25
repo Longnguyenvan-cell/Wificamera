@@ -59,7 +59,7 @@ function broadcastRoomCams(roomId) {
   const items = [];
   for (const [key, cam] of room.cams.entries()) {
     const safeName = (cam.name || 'Camera').replace(/[|;:]/g, ' ');
-    items.push(`${key}:${safeName}:${cam.bat}`);
+    items.push(`${key}:${safeName}:${cam.bat}:${cam.qual != null ? cam.qual : -1}:${cam.autoq != null ? cam.autoq : 1}`);
   }
   const msg = 'CAMS|' + items.join(';');
   for (const v of room.viewers) {
@@ -119,6 +119,8 @@ server.on('upgrade', (req, socket) => {
   const roomId = (parsed.searchParams.get('room') || 'wificam').trim() || 'wificam';
   const name = (parsed.searchParams.get('name') || 'Camera').trim() || 'Camera';
   const bat = parseInt(parsed.searchParams.get('bat') || '-1', 10);
+  const qual = parseInt(parsed.searchParams.get('qual') || '-1', 10);
+  const autoq = parsed.searchParams.get('autoq') === '0' ? 0 : 1;
 
   const room = getRoom(roomId);
   let camKey = null;
@@ -126,7 +128,7 @@ server.on('upgrade', (req, socket) => {
 
   if (role === 'cam') {
     camKey = name.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + crypto.randomBytes(2).toString('hex');
-    const camObj = { socket, name, bat: isNaN(bat) ? -1 : bat, viewerCount: 0 };
+    const camObj = { socket, name, bat: isNaN(bat) ? -1 : bat, qual: isNaN(qual) ? -1 : qual, autoq, viewerCount: 0 };
     room.cams.set(camKey, camObj);
     broadcastRoomCams(roomId);
     updateCamViewerFlags(roomId);
@@ -170,6 +172,13 @@ server.on('upgrade', (req, socket) => {
             cam.name = parts[1] || cam.name;
             const b = parseInt(parts[2], 10);
             if (!isNaN(b)) cam.bat = b;
+            if (parts.length >= 4) {
+              const q = parseInt(parts[3], 10);
+              if (!isNaN(q) && q > 0 && q <= 100) cam.qual = q;
+            }
+            if (parts.length >= 5) {
+              cam.autoq = parts[4].trim() === '0' ? 0 : 1;
+            }
             broadcastRoomCams(roomId);
           }
         }
